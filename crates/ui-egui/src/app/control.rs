@@ -1,56 +1,74 @@
-use super::{SlideApp, json};
+use craft::automation::control::ControlChannel;
+use craft::automation::screenshot::settle_ms;
+use craft::ui::runtime::{frame, windows::WindowHost};
+
+use super::SlideApp;
 use crate::control;
 
 impl SlideApp {
-    /// Drain pending control requests, executing ordinary requests and admitting screenshots for
-    /// later saving and reply.
-    pub(super) fn drain_control(&mut self, ctx: &egui::Context) {
+    /// The `--control` channel (`pane` false) or the Claude pane's own (`pane` true).
+    fn channel_slot(&mut self, pane: bool) -> &mut Option<ControlChannel> {
+        if pane { &mut self.assistant_control } else { &mut self.control }
+    }
+
+    /// Runs `f` on each open channel, the `--control` one and then the Claude pane's, with the
+    /// channel taken out of the app while `f` runs.
+    fn each_channel(&mut self, mut f: impl FnMut(&mut Self, &mut ControlChannel)) {
+        for pane in [false, true] {
+            let Some(mut channel) = self.channel_slot(pane).take() else { continue };
+            f(self, &mut channel);
+            *self.channel_slot(pane) = Some(channel);
+        }
+    }
+
+    /// Drains requests between injected gestures, once a frame before its input: a request is input, which enters a
+    /// frame's first pass only, and the command states the frame's passes show are taken after it ran.
+    pub(crate) fn drain_control(&mut self, ctx: &egui::Context) {
         // Open from the start and listed for the other Craft apps (once).
         self.assistant.share(ctx);
-        // The Claude pane's own channel, then the `--control` one.
+        // The Claude pane's own channel, from the assistant it started.
         if let Some(rx) = self.assistant.control_rx.take() {
-            self.drain_from(&rx, ctx);
-            self.assistant.control_rx = Some(rx);
+            self.assistant_control = Some(ControlChannel::new(rx));
         }
-        let Some(rx) = self.control_rx.take() else { return };
-        self.drain_from(&rx, ctx);
-        self.control_rx = Some(rx);
+        let host = WindowHost::of(ctx);
+        self.each_channel(|app, channel| {
+            if host.injected_idle() {
+                channel.poll_access_trees(ctx);
+            }
+            while host.injected_idle() {
+                let Some(request) = channel.next_request() else { break };
+                let reply = control::handle(app, ctx, &request);
+                channel.settle(request, reply, control::document_id(app), settle_ms(ctx.global_style().animation_time));
+            }
+            let document = control::document_id(app);
+            channel.captures.note_windows(&host, document);
+            let finished = channel.captures.drain(craft::ui::runtime::motion::now(), document);
+            control::finish_captures(app, channel, finished);
+        });
     }
 
-    fn drain_from(&mut self, rx: &std::sync::mpsc::Receiver<crate::ControlRequest>, ctx: &egui::Context) {
-        while let Ok(req) = rx.try_recv() {
-            // A request whose sender gave up waiting (reply timeout) must not run late (#719).
-            if !req.take() {
-                continue;
+    /// Polls input after each pass and issues captures only after the accepted layout.
+    /// A rerun contributes no capture settling pass or issue.
+    pub(crate) fn issue_captures(&mut self, ui: &mut egui::Ui) {
+        let host = WindowHost::of(ui.ctx());
+        let rerun = frame::will_rerun(ui.ctx());
+        let ctx = ui.ctx().clone();
+        self.each_channel(|app, channel| {
+            // PLAN: plan error: input polling belongs at UI pass end, not in the logic phase specified by writer note 1
+            channel.poll_input(&host);
+            if rerun {
+                return;
             }
-            let reply = req.reply.clone();
-            let revision = self.session.active().map(|d| d.revision);
-            match control::handle(self, ctx, &req) {
-                control::Outcome::Done(v) => {
-                    let _ = reply.send(v);
-                }
-                control::Outcome::Screenshot { path } => {
-                    let doc = self.session.active().map(|d| d.uid);
-                    if let Err(e) = self.capture.admit(path, reply.clone(), doc, web_time::Instant::now()) {
-                        let _ = reply.send(json!({"ok": false, "error": e}));
-                    }
-                }
+            let document = control::document_id(app);
+            channel.captures.note_windows(&host, document);
+            channel.captures.note_pass();
+            let finished = channel.captures.issue(&host, craft::ui::runtime::motion::now(), document);
+            control::finish_captures(app, channel, finished);
+            // A capture settles over passes and waits out its delay, and the renderer reads an issued one back as it submits
+            // a later frame; an idle window would draw no more of them.
+            if channel.captures.any_unissued() || channel.captures.any_pending() {
+                ctx.request_repaint();
             }
-            if self.session.active().map(|d| d.revision) != revision {
-                self.note_application_edit(ctx);
-            }
-        }
-    }
-
-    /// Save completed screenshots on the app thread and send exactly one reply each.
-    pub(super) fn drain_screenshots(&mut self) {
-        let doc = self.session.active().map(|d| d.uid);
-        let completed = self.capture.drain(web_time::Instant::now(), doc);
-        for c in completed {
-            let v = control::save_screenshot(self, c.image.as_ref(), c.path.as_deref());
-            // Keep the aggregate charged through RGBA/PNG/base64 encoding and the write.
-            self.capture.release(c.reserved);
-            let _ = c.reply.send(v);
-        }
+        });
     }
 }

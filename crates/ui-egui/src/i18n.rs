@@ -2,11 +2,10 @@
 //! files stay as they are; only the interface chrome is translated, and a label without a
 //! translation stays English, so coverage can grow a catalog at a time.
 //!
-//! The interface language is a preference ([`crate::UiState::language`]): empty means Auto, the
-//! system's language ([`Language::system`]), else a code (`vi`, `de`…). File › Options › General
-//! changes it (`options.set {language}`); the app sets the language each frame
-//! ([`set_current`]) and the shared widgets ([`crate::widgets`], the ribbon, the File tab)
-//! translate their labels with [`tr`].
+//! Since the merge onto the craft UI framework (2026-12-02) the framework translates the ribbon,
+//! dialogs and File tab itself; these catalogs now serve the Claude pane (`crate::assistant`).
+//! The app sets the language each frame ([`set_current`]) from the language the framework host
+//! shows, and the pane translates its labels with [`tr`].
 //!
 //! Catalogs are `i18n/<code>.tsv`, in craft-i18n's format: `context <TAB> English <TAB>
 //! translation`, `#` comments, `\n` `\t` `\\` escapes. Their rows come from the other Craft apps'

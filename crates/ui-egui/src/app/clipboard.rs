@@ -1,17 +1,12 @@
+use super::keys::{color_image_png, paste_image_pixels};
+use super::{SlideApp, Value, json};
+use craft::platform::clipboard::HTML;
+use craft::ui::runtime::commands::{ClipContent, ClipItem, ClipboardHandle};
 use deckcraft_engine::clipboard_data;
 
-use super::{SlideApp, Value, json};
-
-/// Text put on the system clipboard when the copied objects (a rectangle, a picture, slides…)
-/// carry no text. egui-winit drops Ctrl+V when the system clipboard is empty, so without it the
-/// shortcut never reached the session and only the context menu could paste objects (#182). An
-/// invisible word joiner, so a paste into another app adds nothing visible.
-pub(crate) const OBJECTS_MARKER: &str = "\u{2060}";
-
-/// What a copy/cut leaves on the system clipboard for the session's plain-text rendering `t`.
-pub(crate) fn system_clipboard_text(t: &str) -> String {
-    if t.is_empty() { OBJECTS_MARKER.to_string() } else { t.to_string() }
-}
+/// The MIME type DeckCraft's own copied slides and objects go under on the system clipboard, so
+/// any DeckCraft window pastes them as they are (brian-local cross-window clipboard).
+pub(crate) const OBJECTS_MIME: &str = "application/x-deckcraft-objects";
 
 /// Whether pasted `text` (and the clipboard's `html`) only name a picture that is on the clipboard
 /// too, as a browser's Copy Image leaves them: the picture's address, perhaps followed by its alt
@@ -60,56 +55,117 @@ fn visible_text(html: &str) -> String {
 }
 
 impl SlideApp {
-    /// Offer the copy or cut on the system clipboard.
-    ///
-    /// Slides go out as plain text. Text goes out as HTML plus the same plain words, so a paste
-    /// back into DeckCraft still uses the internal clipboard. A textless shape leaves the
-    /// invisible [`OBJECTS_MARKER`] rather than a picture: with only an image on the clipboard
-    /// egui-winit drops Ctrl+V, and the shortcut could no longer paste the shape here (#182).
-    pub(super) fn publish_clipboard(&mut self, ctx: &egui::Context, cut: bool) {
-        let cmd = if cut { "edit.cut" } else { "edit.copy" };
-        let Ok(v) = self.session.execute(cmd, &json!({})) else { return };
-        let text = v.get("text").and_then(Value::as_str).unwrap_or("").to_string();
-        let html = v.get("html").and_then(Value::as_str).unwrap_or("").to_string();
-        if self.publish_objects(&text, &html) {
-            return;
+    /// Copies or cuts the selection and offers the engine's reply to the installed clipboard.
+    pub(crate) fn publish_clipboard(&mut self, ctx: &egui::Context, cut: bool) {
+        let command = if cut { "edit.cut" } else { "edit.copy" };
+        if let Ok(reply) = self.run(command, json!({})) {
+            self.offer_clipboard(ctx, &reply);
         }
-        if self.session.clipboard.slides.is_empty() && !html.is_empty() && self.services.clipboard_set_html.as_mut().is_some_and(|f| f(&html, &text))
-        {
-            return;
-        }
-        ctx.copy_text(system_clipboard_text(&text));
     }
 
-    /// Put copied slides or objects on the system clipboard with DeckCraft's own bytes, so any
-    /// DeckCraft window pastes them as they are, and a picture of them for other apps. `false`
-    /// when the copy holds neither or the host can't (then the text goes out as before).
-    pub(super) fn publish_objects(&mut self, text: &str, html: &str) -> bool {
-        if self.services.clipboard_set_objects.is_none() {
-            return false;
-        }
+    /// Offers an already executed copy reply without executing the command again.
+    pub(crate) fn offer_clipboard(&mut self, ctx: &egui::Context, reply: &Value) {
+        let text = reply.get("text").and_then(Value::as_str).unwrap_or("");
+        let html = reply.get("html").and_then(Value::as_str).filter(|html| !html.is_empty());
+        let mut items = if self.session.clipboard.slides.is_empty()
+            && let Some(html) = html
+        {
+            vec![ClipItem::Html(html.into()), ClipItem::Text(text.into())]
+        } else if !text.is_empty() {
+            vec![ClipItem::Text(text.into())]
+        } else {
+            Vec::new()
+        };
+        // Slides or objects also go out as DeckCraft's own bytes, so any DeckCraft window pastes
+        // them as they are, and as a picture of them for other apps.
         let stamp = clipboard_data::new_stamp();
-        let Some(bytes) = clipboard_data::encode(&self.session.clipboard, stamp) else { return false };
-        let png = deckcraft_engine::cmd::edit::clipboard_png(&self.session);
-        let html = (!html.is_empty() && self.session.clipboard.slides.is_empty()).then_some(html);
-        let text = system_clipboard_text(text);
-        let landed = self.services.clipboard_set_objects.as_mut().is_some_and(|f| f(&text, html, png.as_deref(), &bytes));
-        if landed {
-            self.clip_stamp = stamp;
+        let objects = clipboard_data::encode(&self.session.clipboard, stamp);
+        if let Some(bytes) = objects {
+            if let Some(image) = deckcraft_engine::cmd::edit::clipboard_png(&self.session)
+                .and_then(|png| deckcraft_render::decode_image(&png))
+                .map(|rgba| egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
+            {
+                items.push(ClipItem::Image(image.into()));
+            }
+            items.push(ClipItem::custom(OBJECTS_MIME, bytes));
         }
-        landed
+        if items.is_empty() {
+            return;
+        }
+        match ClipboardHandle::of(ctx).offer(&items) {
+            Ok(_) => self.clip_stamp = stamp,
+            Err(error) => self.set_status(error.to_string()),
+        }
     }
 
     /// Before a paste: when the system clipboard holds slides or objects some DeckCraft window
     /// copied (this one or another), paste those. `true` when it does; a copy this window made
-    /// keeps the session's clipboard.
-    pub(super) fn adopt_clipboard_objects(&mut self) -> bool {
-        let Some(read) = self.services.clipboard_objects.as_mut() else { return false };
-        let Some((stamp, clip)) = read().and_then(|b| clipboard_data::decode(&b)) else { return false };
+    /// keeps the session's clipboard (and its paste offsets).
+    pub(super) fn adopt_clipboard_objects(&mut self, ctx: &egui::Context) -> bool {
+        let Ok(Some(flavor)) = ClipboardHandle::of(ctx).read(&[OBJECTS_MIME]) else { return false };
+        let Some((stamp, clip)) = clipboard_data::decode(&flavor.data) else { return false };
         if stamp != self.clip_stamp {
             self.clip_stamp = stamp;
             self.session.clipboard = clip;
         }
         true
+    }
+
+    /// Pastes this event's content, or reads the installed clipboard for a bare paste chord.
+    pub(crate) fn paste(&mut self, ctx: &egui::Context, pasted: Option<ClipContent>) {
+        let result = (|| -> Result<(), String> {
+            let clipboard = ClipboardHandle::of(ctx);
+            let pasted = pasted.unwrap_or_default();
+            // Slides or objects a DeckCraft window copied paste as they are, not as text or a picture.
+            if self.adopt_clipboard_objects(ctx) {
+                return self.run("edit.paste", json!({})).map(|_| ());
+            }
+            if let Some(image) = pasted.image {
+                return self.paste_picture(&image);
+            }
+            let event_text = pasted.text.filter(|text| !text.is_empty());
+            let read_image = || -> Result<Option<egui::ColorImage>, String> {
+                let Some(image) = clipboard.read_image().map_err(|e| e.to_string())? else { return Ok(None) };
+                let size = [image.width as usize, image.height as usize];
+                paste_image_pixels(size)?;
+                Ok(Some(egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba)))
+            };
+            if event_text.is_none()
+                && let Some(image) = read_image()?
+            {
+                return self.paste_picture(&image);
+            }
+            let html = clipboard
+                .read(&[HTML])
+                .map_err(|e| e.to_string())?
+                .map(|flavor| String::from_utf8(flavor.data).map_err(|e| format!("invalid clipboard HTML: {e}")))
+                .transpose()?
+                .filter(|html| !html.is_empty());
+            if event_text.as_deref().is_some_and(|text| names_a_picture(text, html.as_deref()))
+                && let Some(image) = read_image()?
+            {
+                return self.paste_picture(&image);
+            }
+            let text = match event_text {
+                Some(text) => Some(text.to_string()),
+                None => clipboard.read_text().map_err(|e| e.to_string())?.filter(|text| !text.is_empty()),
+            };
+            let mut params = json!({});
+            if let Some(text) = text {
+                params["text"] = json!(text);
+            }
+            if let Some(html) = html {
+                params["html"] = json!(html);
+            }
+            self.run("edit.paste", params).map(|_| ())
+        })();
+        if let Err(error) = result {
+            self.set_status(error);
+        }
+    }
+
+    pub(super) fn paste_picture(&mut self, image: &egui::ColorImage) -> Result<(), String> {
+        let png = color_image_png(image)?;
+        self.run("insert.picture", json!({"name": "Pasted image.png", "data": deckcraft_engine::cmd::base64_encode(&png)})).map(|_| ())
     }
 }

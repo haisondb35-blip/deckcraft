@@ -1,58 +1,56 @@
-//! The File tab (Backstage, #76): a full-window view that replaces the ribbon, slides and status
-//! bar until Esc or the back arrow returns to the presentation. With nothing open it is the start
-//! screen: PowerPoint's start screen and File › Home are the same page.
+//! The File tab replaces the editor until the user returns to the presentation.
+//! With no document it is the start screen, showing the same Home page.
 //!
 //! A side menu on the left picks a page (Home, New, Open, Info, Save As, Print, Export, About);
 //! Save, Close and Options act at once. Every action runs an existing command through
 //! [`SlideApp::run`] or one of the app's file helpers ([`SlideApp::export_as`],
 //! [`SlideApp::print_pdf`], [`SlideApp::save_as_dialog`]); the state here is UI-only and never
 //! saved. Recent presentations are listed by path: nothing on disk is read until one is picked.
-//!
-//! Laid out after PowerPoint for Windows (observed black-box): a 160-point side menu darker than
-//! the page, 40-point entries with an outline icon, the current page in the accent colour.
 
-use egui::{Align2, Color32, CornerRadius, Key, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use craft::menu::ribbon::{BackLook, BackstageEntry, BackstageEvent, BackstageView};
+use craft::ui::contract::{BodyCx, Show as _};
+use craft::ui::display::Text;
+use egui::Ui;
 use serde_json::{Value, json};
 
 use crate::SlideApp;
-use crate::icons::{self, Icon};
-use crate::theme::{self, Tokens};
+use crate::icons::Icon;
 
 mod files;
 mod info;
-mod print;
+pub(crate) mod print;
 
 pub use files::split_path;
 use files::{home, new_page, open_page};
+pub use info::SAVE_TYPES;
 use info::{PROPERTIES, about, commit_props, info, save_as};
-pub use info::{SAVE_TYPES, format_bytes};
 use print::{export, print};
 pub use print::{print_page_size, print_params, print_slides};
 
-/// Width of the side menu.
-pub const NAV_W: f32 = 160.0;
-/// Height of a side-menu entry (the back arrow's row is a little taller).
-const ITEM_H: f32 = 40.0;
-const BACK_H: f32 = 46.0;
-/// The widest a page's content grows.
-const CONTENT_W: f32 = 1180.0;
-
 /// A page of the File tab.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
+    /// Start page and recent presentations.
     Home,
+    /// Blank presentations, themes and templates.
     New,
+    /// File browsing and recent presentations.
     Open,
+    /// Presentation metadata and properties.
     Info,
+    /// A destination and format for saving.
     SaveAs,
+    /// Print settings and page previews.
     Print,
+    /// Copies in other formats.
     Export,
+    /// Product information and appearance settings.
     About,
-    Options,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [Page::Home, Page::New, Page::Open, Page::Info, Page::SaveAs, Page::Print, Page::Export, Page::About, Page::Options];
+    /// Every File page accepted by the automation command.
+    pub const ALL: [Page; 8] = [Page::Home, Page::New, Page::Open, Page::Info, Page::SaveAs, Page::Print, Page::Export, Page::About];
 
     /// The id `app.backstage {page}` takes.
     pub fn id(self) -> &'static str {
@@ -65,14 +63,14 @@ impl Page {
             Page::Print => "print",
             Page::Export => "export",
             Page::About => "about",
-            Page::Options => "options",
         }
     }
 
+    /// Resolve a File page id, including its compatibility alias.
     pub fn parse(id: &str) -> Option<Page> {
         let id = id.trim();
-        // Keep existing control-channel callers working after the visible page rename.
-        if id.eq_ignore_ascii_case("about") {
+        // The compatibility alias keeps saved automation requests valid.
+        if id.eq_ignore_ascii_case("account") {
             return Some(Page::About);
         }
         Page::ALL.into_iter().find(|p| p.id().eq_ignore_ascii_case(id))
@@ -89,7 +87,6 @@ impl Page {
             Page::Print => "Print",
             Page::Export => "Export",
             Page::About => "About",
-            Page::Options => "Options",
         }
     }
 
@@ -103,7 +100,6 @@ impl Page {
             Page::Print => Icon::Print,
             Page::Export => Icon::Export,
             Page::About => Icon::Help,
-            Page::Options => Icon::Settings,
         }
     }
 
@@ -114,11 +110,16 @@ impl Page {
 }
 
 /// A side-menu entry: a page, or an action that runs at once.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Nav {
+    /// Shows a File page.
     Page(Page),
+    /// Saves the active presentation.
     Save,
+    /// Requests closing the active presentation.
     Close,
+    /// Opens preferences above the File view.
+    Options,
 }
 
 impl Nav {
@@ -127,73 +128,91 @@ impl Nav {
             Nav::Page(p) => p.label(),
             Nav::Save => "Save",
             Nav::Close => "Close",
+            Nav::Options => "Options",
         }
     }
+
     fn icon(self) -> Icon {
         match self {
             Nav::Page(p) => p.icon(),
             Nav::Save => Icon::Save,
             Nav::Close => Icon::File,
+            Nav::Options => Icon::Settings,
         }
     }
 }
 
-/// The side menu, top group then bottom group, in keyboard order. PowerPoint's Share (cloud) is
-/// left out; with nothing open only Home, New and Open stay at the top.
-pub fn entries(has_doc: bool) -> (Vec<Nav>, Vec<Nav>) {
-    let mut top = vec![Nav::Page(Page::Home), Nav::Page(Page::New), Nav::Page(Page::Open)];
-    if has_doc {
-        top.extend([Nav::Page(Page::Info), Nav::Save, Nav::Page(Page::SaveAs), Nav::Page(Page::Print), Nav::Page(Page::Export), Nav::Close]);
-    }
-    (top, vec![Nav::Page(Page::About), Nav::Page(Page::Options)])
+/// The side menu's visual groups, in their keyboard order.
+pub fn entries(has_doc: bool) -> (Vec<Nav>, Vec<Nav>, Vec<Nav>) {
+    let first = vec![Nav::Page(Page::Home), Nav::Page(Page::New), Nav::Page(Page::Open)];
+    let document = if has_doc {
+        vec![Nav::Page(Page::Info), Nav::Save, Nav::Page(Page::SaveAs), Nav::Page(Page::Print), Nav::Page(Page::Export), Nav::Close]
+    } else {
+        Vec::new()
+    };
+    (first, document, vec![Nav::Page(Page::About), Nav::Options])
 }
 
 /// Print page: which slides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrintScope {
+    /// Every eligible slide.
     All,
+    /// The active slide, including a hidden slide.
     Current,
+    /// Slides named by the range field.
     Custom,
 }
 
 /// Export page: the chosen task on the left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportTask {
+    /// A PDF copy of the presentation.
     Pdf,
+    /// A PDF with several slides per page.
     Handouts,
+    /// A copy in a selected presentation, text or picture format.
     FileType,
 }
 
 /// The File tab's state while it is open.
 #[derive(Clone, Debug)]
 pub struct Backstage {
+    /// Identity of this File view, preserved across page changes.
+    pub(crate) instance: std::sync::Arc<()>,
+    /// The page displayed in this view.
     pub page: Page,
     /// The open presentations (count, active) when it opened: a change closes it.
     pub docs: (usize, Option<u64>),
-    /// Keyboard focus in the side menu (an index into [`entries`], top then bottom).
-    pub focus: Option<usize>,
+    /// Requests focus on the shown entry for one pass; a second pass keeps only the resulting framework focus.
+    pub(crate) focus_shown: bool,
     /// Search text on Home, New and Open.
     pub query: String,
     /// Info: property drafts while a field is being edited.
     props: Vec<String>,
-    /// Options: the pane shown (an id from [`OPTION_PANES`]).
-    pub options_pane: &'static str,
-    /// Options › General: the user name while it is edited.
-    user_name: String,
+    /// Which slides the print preview and output include.
     pub print_scope: PrintScope,
+    /// A one-based slide range when the scope is custom.
     pub print_range: String,
     /// `slides`, `notes`, or `h1`…`h9` (handouts with that many slides a page).
     pub print_layout: &'static str,
+    /// Includes hidden slides when printing a range or the whole deck.
     pub print_hidden: bool,
+    /// Draws a frame around slides in printed output.
     pub print_frame: bool,
     /// Notes and handouts: a paper id from [`deckcraft_engine::cmd::file::PAPERS`] and its orientation.
     pub print_paper: &'static str,
+    /// Uses landscape paper for notes and handouts.
     pub print_landscape: bool,
+    /// Zero-based page displayed by the print preview.
     pub preview_page: usize,
+    /// The selected export task.
     pub export: ExportTask,
     /// Export › Change File Type / Save As: the chosen type (an [`SAVE_TYPES`] id).
     pub file_type: &'static str,
+    /// Slides per page for an exported handout.
     pub handouts_per_page: u8,
+    /// Includes hidden slides in exported PDFs.
     pub pdf_hidden: bool,
     /// Export › Change File Type › PNG: leave the slide background out (#784).
     pub png_transparent: bool,
@@ -204,13 +223,12 @@ impl Backstage {
     /// can be detected.
     pub fn new(page: Page, docs: (usize, Option<u64>)) -> Backstage {
         Backstage {
+            instance: std::sync::Arc::new(()),
             page,
             docs,
-            focus: None,
+            focus_shown: false,
             query: String::new(),
             props: vec![String::new(); PROPERTIES.len()],
-            options_pane: "general",
-            user_name: String::new(),
             print_scope: PrintScope::All,
             print_range: String::new(),
             print_layout: "slides",
@@ -244,23 +262,17 @@ struct Outcome {
     page: Option<Page>,
 }
 
-/// Colours of the side menu and the page, from the theme: the menu sits a step darker than the
-/// page, as in PowerPoint.
-fn colours(t: &Tokens) -> (Color32, Color32) {
-    (t.chrome, t.card)
-}
-
 /// Runs a side-menu action. Returns the page to show, or None to close the view (Some(current)
 /// leaves it as it is).
 fn act(app: &mut SlideApp, nav: Nav, current: Page) -> Option<Page> {
     match nav {
         Nav::Page(p) => Some(p),
         Nav::Save => {
-            // A page that keeps the files (`host_save`) saves as the desktop does.
-            let web = app.services.pick_save.is_none() && app.services.download.is_some() && app.services.host_save.is_none();
+            let files = app.host.files();
+            let web = files.browser_saves() && !files.saves_to_page();
             let has_path = app.session.active().is_some_and(|d| d.path.is_some());
             if !has_path && !web {
-                // A presentation that was never saved goes to Save As first, as in PowerPoint.
+                // An untitled presentation needs a destination before an in-place save is possible.
                 return Some(Page::SaveAs);
             }
             app.save();
@@ -271,459 +283,94 @@ fn act(app: &mut SlideApp, nav: Nav, current: Page) -> Option<Page> {
             app.close_presentation();
             Some(current)
         }
+        Nav::Options => {
+            let _ = app.run("app.preferences", json!({}));
+            Some(current)
+        }
     }
 }
 
-/// The File tab's own keys: Esc goes back to the presentation; Up and Down walk the side menu
-/// (a page shows as soon as it has the focus, as in PowerPoint); Enter or Space runs the focused
-/// action. True when the key was used.
-pub fn key(app: &mut SlideApp, key: Key, mods: deckcraft_engine::Mods) -> bool {
-    if mods.cmd || mods.alt || mods.shift {
-        return false;
-    }
-    let has_doc = app.session.active().is_some();
-    let (top, bottom) = entries(has_doc);
-    let all: Vec<Nav> = top.into_iter().chain(bottom).collect();
-    let Some(bs) = app.backstage.as_mut() else { return false };
-    match key {
-        Key::Escape => {
-            app.close_backstage();
-            true
-        }
-        Key::ArrowDown | Key::ArrowUp => {
-            let cur = bs.focus.or_else(|| all.iter().position(|n| *n == Nav::Page(bs.page)));
-            let n = all.len();
-            let next = match (cur, key == Key::ArrowDown) {
-                (None, _) => 0,
-                (Some(i), true) => (i + 1) % n,
-                (Some(i), false) => (i + n - 1) % n,
-            };
-            bs.focus = Some(next);
-            if let Some(Nav::Page(p)) = all.get(next) {
-                bs.go(*p);
-            }
-            true
-        }
-        Key::Enter | Key::Space => {
-            let Some(nav) = bs.focus.and_then(|i| all.get(i)).copied() else { return false };
-            let current = bs.page;
-            match act(app, nav, current) {
-                None => app.close_backstage(),
-                Some(p) => {
-                    if let Some(bs) = app.backstage.as_mut() {
-                        bs.go(p);
-                    }
-                }
-            }
-            true
-        }
-        _ => false,
-    }
+fn view_entries(group: Vec<Nav>) -> Vec<BackstageEntry<'static, Nav>> {
+    group
+        .into_iter()
+        .map(|nav| match nav {
+            Nav::Page(_) => BackstageEntry::page(nav, nav.label(), nav.icon().id()),
+            _ => BackstageEntry::action(nav, nav.label(), nav.icon().id()),
+        })
+        .collect()
 }
 
-/// Draws the File tab in place of the ribbon, slides and status bar.
-pub fn show(app: &mut SlideApp, ui: &mut Ui) {
-    let Some(mut bs) = app.backstage.take() else { return };
-    let t = Tokens::get(ui.ctx());
+/// Shows the File view as the shell's page body.
+pub(crate) fn page(app: &mut SlideApp, ui: &mut Ui, cx: &mut BodyCx<'_>) {
+    let Some(mut bs) = app.backstage.take() else {
+        return;
+    };
     let has_doc = app.session.active().is_some();
     if !has_doc && bs.page.needs_doc() {
-        bs.page = Page::Home;
+        bs.go(Page::Home);
     }
-    let (nav_bg, page_bg) = colours(&t);
+    let (first, document, bottom) = entries(has_doc);
+    let first = view_entries(first);
+    let document = view_entries(document);
+    let bottom = view_entries(bottom);
+    // Measuring does not consume the request: the real pass takes it once.
+    let focus_shown = !craft::ui::runtime::measure::active(ui.ctx()) && std::mem::take(&mut bs.focus_shown);
+    let mut view = BackstageView::new(Nav::Page(bs.page))
+        .back(has_doc)
+        .back_look(BackLook::Glyph)
+        .group(&first)
+        .group(&document)
+        .bottom(&bottom)
+        .focus_shown(focus_shown);
+    if bs.page != Page::Home {
+        view = view.heading(bs.page.label());
+    }
     let mut out = Outcome::default();
-    let (top, bottom) = entries(has_doc);
-    egui::Panel::left("backstage_nav").exact_size(NAV_W).resizable(false).frame(egui::Frame::NONE.fill(nav_bg)).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        if has_doc {
-            let (r, resp) = ui.allocate_exact_size(vec2(NAV_W, BACK_H), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Back"));
-            let hovered = resp.hovered();
-            if hovered {
-                ui.painter().rect_filled(Rect::from_center_size(pos2(r.left() + 26.0, r.center().y), vec2(34.0, 34.0)), 17.0, t.hover);
-            }
-            icons::paint(
-                ui.painter(),
-                Rect::from_center_size(pos2(r.left() + 26.0, r.center().y), vec2(22.0, 22.0)),
-                Icon::BackCircle,
-                t.text,
-                false,
-            );
-            if resp.on_hover_text(crate::i18n::tr("Back (Esc)")).clicked() {
-                out.close = true;
-            }
-        } else {
-            ui.add_space(BACK_H);
+    let shown = view.show(ui, cx, |ui, cx| {
+        if let Some(message) = app.fresh_status() {
+            let _ = Text::new(message.to_owned()).tone(craft::theme::variant::Tone::Accent).show(ui);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
         }
-        let mut index = 0;
-        for (k, nav) in top.iter().enumerate() {
-            if k == 3 {
-                separator(ui, &t);
-            }
-            if nav_item(ui, *nav, &bs, index, &t).clicked() {
-                bs.focus = None;
-                commit_props(app, &bs);
-                match act(app, *nav, bs.page) {
-                    None => out.close = true,
-                    Some(p) => out.page = Some(p),
-                }
-            }
-            index += 1;
+        match bs.page {
+            Page::Home => home(app, ui, cx, &mut bs, &mut out),
+            Page::New => new_page(app, ui, cx, &mut bs),
+            Page::Open => open_page(app, ui, cx, &mut bs),
+            // PLAN: assumed info(app, ui, cx, bs) (shell-w8)
+            Page::Info => info(app, ui, cx, &mut bs),
+            // PLAN: assumed save_as(app, ui, cx, bs, out) (shell-w8)
+            Page::SaveAs => save_as(app, ui, cx, &mut bs, &mut out),
+            // PLAN: assumed print(app, ui, cx, bs) (shell-w8)
+            Page::Print => print(app, ui, cx, &mut bs),
+            // PLAN: assumed export(app, ui, cx, bs) (shell-w8)
+            Page::Export => export(app, ui, cx, &mut bs),
+            // PLAN: assumed about(app, ui, cx) (shell-w8)
+            Page::About => about(app, ui, cx),
         }
-        let first_bottom = index;
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(8.0);
-            // Bottom-up: draw the last entry first.
-            for (k, nav) in bottom.iter().enumerate().rev() {
-                if nav_item(ui, *nav, &bs, first_bottom + k, &t).clicked() {
-                    bs.focus = None;
-                    commit_props(app, &bs);
-                    match act(app, *nav, bs.page) {
-                        None => out.close = true,
-                        Some(p) => out.page = Some(p),
-                    }
-                }
+    });
+    match shown.event {
+        Some(BackstageEvent::Show(Nav::Page(page))) => bs.go(page),
+        Some(BackstageEvent::Act(nav)) => {
+            commit_props(app, &bs);
+            match act(app, nav, bs.page) {
+                Some(page) => out.page = Some(page),
+                None => out.close = true,
             }
-            separator(ui, &t);
-        });
-    });
-    egui::CentralPanel::default().frame(egui::Frame::NONE.fill(page_bg)).show(ui, |ui| {
-        // Fields, boxes and buttons sit on the page's own colour: outline them, as PowerPoint does.
-        ui.visuals_mut().text_edit_bg_color = Some(t.field_bg);
-        let w = &mut ui.visuals_mut().widgets;
-        w.inactive.bg_fill = t.field_bg;
-        w.inactive.weak_bg_fill = t.field_bg;
-        w.inactive.bg_stroke = Stroke::new(1.0, t.border);
-        w.hovered.bg_stroke = Stroke::new(1.0, t.accent);
-        w.active.bg_stroke = Stroke::new(1.0, t.accent);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            egui::Frame::NONE.inner_margin(egui::Margin { left: 48, right: 36, top: 22, bottom: 32 }).show(ui, |ui| {
-                // set_max_width can also widen: in a window narrower than CONTENT_W it would push the
-                // page past the right margin and clip the tiles (#1421).
-                ui.set_max_width(ui.available_width().min(CONTENT_W));
-                if bs.page != Page::Home {
-                    ui.label(RichText::new(crate::i18n::tr(bs.page.label())).font(theme::bold(22.0)).color(t.text));
-                    ui.add_space(16.0);
-                }
-                // Errors raised on a backstage page (a missing recent file, a failed open) would
-                // otherwise vanish: the status bar only draws once the backstage is closed (#172).
-                // A real label, not painted text, so screen readers see it too.
-                if let Some(msg) = app.fresh_status() {
-                    ui.label(RichText::new(&msg).font(theme::font(12.0)).color(t.accent));
-                    ui.add_space(8.0);
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
-                }
-                match bs.page {
-                    Page::Home => home(app, ui, &mut bs, &mut out),
-                    Page::New => new_page(app, ui, &mut bs),
-                    Page::Open => open_page(app, ui, &mut bs),
-                    Page::Info => info(app, ui, &mut bs),
-                    Page::SaveAs => save_as(app, ui, &mut bs, &mut out),
-                    Page::Print => print(app, ui, &mut bs),
-                    Page::Export => export(app, ui, &mut bs),
-                    Page::About => about(app, ui),
-                    Page::Options => options(app, ui, &mut bs),
-                }
-            });
-        });
-    });
+        }
+        Some(BackstageEvent::Back) => out.close = has_doc,
+        _ => {}
+    }
     if let Some(page) = out.page {
         bs.go(page);
     }
-    // A command run from a page may have closed the view itself (a new presentation); keep that.
+    // A page command can replace the deck or open another File view during the callback.
     if out.close && has_doc {
-        app.backstage = None;
-    } else if app.backstage.is_none() {
+        if app.backstage.as_ref().is_none_or(|current| std::sync::Arc::ptr_eq(&current.instance, &bs.instance)) {
+            app.close_backstage();
+        }
+    } else if app.backstage.is_none() && app.docs_key() == bs.docs {
         app.backstage = Some(bs);
     }
 }
 
-// ---------------------------------------------------------------- side menu
-
-/// Draw one clickable Backstage navigation row and return its interaction response.
-fn nav_item(ui: &mut Ui, nav: Nav, bs: &Backstage, index: usize, t: &Tokens) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(NAV_W, ITEM_H), Sense::click());
-    let selected = nav == Nav::Page(bs.page);
-    let label = crate::i18n::tr(nav.label());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
-    let p = ui.painter();
-    let row = rect.shrink2(vec2(6.0, 1.0));
-    if resp.hovered() {
-        p.rect_filled(row, CornerRadius::same(2), t.hover);
-    }
-    if bs.focus == Some(index) || selected {
-        // The current page (and the keyboard focus) is outlined, as in PowerPoint.
-        let ink = if bs.focus == Some(index) { t.text } else { t.border };
-        p.rect_stroke(row, CornerRadius::same(2), Stroke::new(1.0, ink), StrokeKind::Inside);
-    }
-    let ink = if selected { t.accent } else { t.text };
-    icons::paint(p, Rect::from_center_size(pos2(rect.left() + 26.0, rect.center().y), vec2(16.0, 16.0)), nav.icon(), ink, false);
-    p.text(pos2(rect.left() + 44.0, rect.center().y), Align2::LEFT_CENTER, label, theme::font(13.0), ink);
-    resp
-}
-
-fn separator(ui: &mut Ui, t: &Tokens) {
-    let (rect, _) = ui.allocate_exact_size(vec2(NAV_W, 13.0), Sense::hover());
-    let y = rect.center().y;
-    ui.painter().line_segment([pos2(rect.left() + 20.0, y), pos2(rect.right() - 14.0, y)], Stroke::new(1.0, t.separator));
-}
-
-// ---------------------------------------------------------------- shared pieces
-
-fn heading(ui: &mut Ui, text: &str) {
-    let t = Tokens::get(ui.ctx());
-    let text = crate::i18n::tr(text);
-    ui.label(RichText::new(text).font(theme::bold(16.0)).color(t.text));
-    ui.add_space(8.0);
-}
-
-fn dim(ui: &mut Ui, text: &str) {
-    let t = Tokens::get(ui.ctx());
-    let text = crate::i18n::tr(text);
-    ui.label(RichText::new(text).font(theme::font(12.5)).color(t.text_dim));
-}
-
-/// A link with an arrow (More themes →): true when clicked.
-fn arrow_link(ui: &mut Ui, text: &str) -> bool {
-    let t = Tokens::get(ui.ctx());
-    ui.add(egui::Label::new(RichText::new(format!("{text}  →")).font(theme::font(12.5)).color(t.accent)).sense(Sense::click()))
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-}
-
-/// A search box; true when its text changed.
-fn search(ui: &mut Ui, query: &mut String, hint: &str, width: f32) -> bool {
-    ui.add(egui::TextEdit::singleline(query).hint_text(hint).desired_width(width)).changed()
-}
-
-/// Draw a labelled icon button and return whether it was clicked while enabled.
-fn icon_button(ui: &mut Ui, icon: Icon, label: &str, enabled: bool) -> bool {
-    let t = Tokens::get(ui.ctx());
-    let (r, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), if enabled { Sense::click() } else { Sense::hover() });
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
-    if resp.hovered() && enabled {
-        ui.painter().rect_filled(r, CornerRadius::same(3), t.hover);
-    }
-    icons::paint(ui.painter(), r.shrink(3.0), icon, t.text, !enabled);
-    resp.on_hover_text(label).clicked()
-}
-
-fn bullets(ui: &mut Ui, items: &[&str]) {
-    ui.add_space(4.0);
-    for b in items {
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            ui.label(RichText::new(format!("•  {b}")).font(theme::font(12.5)));
-        });
-    }
-    ui.add_space(10.0);
-}
-
 #[cfg(test)]
 mod tests;
-
-// ---------- Options ----------
-
-/// File › Options panes, in order (PowerPoint's list, with the ones DeckCraft has settings for).
-pub const OPTION_PANES: [(&str, &str); 5] =
-    [("general", "General"), ("proofing", "Proofing"), ("save", "Save"), ("advanced", "Advanced"), ("agents", "Agents")];
-
-/// File › Options: the panes on the left, the chosen pane's settings on the right, as in
-/// PowerPoint (and WordCraft, GridCraft). Every setting goes through a command (`options.set`,
-/// `view.dark`), so agents reach them too.
-fn options(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
-    let t = Tokens::get(ui.ctx());
-    let current = OPTION_PANES.iter().find(|p| p.0 == bs.options_pane).map_or("general", |p| p.0);
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(180.0);
-            for (id, label) in OPTION_PANES {
-                let label = crate::i18n::tr(label);
-                let active = current == id;
-                let (r, resp) = ui.allocate_exact_size(vec2(180.0, 32.0), egui::Sense::click());
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
-                if active || resp.hovered() {
-                    ui.painter().rect_filled(r, 4.0, t.hover);
-                }
-                if active {
-                    ui.painter().rect_filled(egui::Rect::from_min_size(r.min, vec2(3.0, r.height())), 1.5, t.accent);
-                }
-                let font = if active { theme::bold(14.0) } else { theme::font(14.0) };
-                ui.painter().text(egui::pos2(r.min.x + 14.0, r.center().y), egui::Align2::LEFT_CENTER, label, font, t.text);
-                if resp.clicked() {
-                    bs.options_pane = id;
-                }
-            }
-        });
-        ui.add_space(12.0);
-        let (line, _) = ui.allocate_exact_size(vec2(1.0, 460.0), egui::Sense::hover());
-        ui.painter().rect_filled(line, 0.0, t.border);
-        ui.add_space(22.0);
-        ui.vertical(|ui| {
-            ui.set_max_width(680.0);
-            match current {
-                "proofing" => options_proofing(app, ui),
-                "save" => options_save(app, ui),
-                "advanced" => options_advanced(app, ui),
-                "agents" => options_agents(app, ui),
-                _ => options_general(app, ui, bs),
-            }
-        });
-    });
-}
-
-fn option_section(ui: &mut Ui, title: &str) {
-    let t = Tokens::get(ui.ctx());
-    let title = crate::i18n::tr(title);
-    ui.add_space(6.0);
-    ui.label(RichText::new(title).font(theme::bold(15.0)).color(t.text));
-    ui.add_space(4.0);
-}
-
-fn option_hint(ui: &mut Ui, text: &str) {
-    let t = Tokens::get(ui.ctx());
-    let text = crate::i18n::tr(text);
-    ui.label(RichText::new(text).font(theme::font(11.5)).color(t.text_dim));
-}
-
-/// Set one option through `options.set`.
-fn set_option(app: &mut SlideApp, key: &str, value: Value) {
-    let mut p = serde_json::Map::new();
-    p.insert(key.to_string(), value);
-    if let Err(e) = app.run("options.set", Value::Object(p)) {
-        app.set_status(e);
-    }
-}
-
-fn options_general(app: &mut SlideApp, ui: &mut Ui, bs: &mut Backstage) {
-    option_section(ui, "Interface");
-    egui::Grid::new("options_interface").num_columns(2).spacing(vec2(18.0, 10.0)).show(ui, |ui| {
-        ui.label(crate::i18n::tr("Interface theme"));
-        let dark = app.ui.brightness == theme::Brightness::Dark;
-        egui::ComboBox::from_id_salt("options_theme").width(200.0).selected_text(crate::i18n::tr(if dark { "Dark" } else { "Light" })).show_ui(
-            ui,
-            |ui| {
-                for (on, label) in [(false, "Light"), (true, "Dark")] {
-                    if ui.selectable_label(dark == on, crate::i18n::tr(label)).clicked() {
-                        let _ = app.run("view.dark", json!({"on": on}));
-                    }
-                }
-            },
-        );
-        ui.end_row();
-        ui.label(crate::i18n::tr("Interface size"));
-        let size = (app.ui.ui_scale * 100.0).round() as i32;
-        egui::ComboBox::from_id_salt("options_interface_size").width(200.0).selected_text(format!("{size}%")).show_ui(ui, |ui| {
-            for v in [75, 90, 100, 110, 125, 150, 175] {
-                if ui.selectable_label(size == v, format!("{v}%")).clicked() {
-                    set_option(app, "uiScale", json!(v as f64 / 100.0));
-                }
-            }
-        });
-        ui.end_row();
-        // The interface language, as in WordCraft and GridCraft: Auto follows the system.
-        ui.label(crate::i18n::tr("Interface language"));
-        let pref = app.ui.language.clone();
-        let auto = crate::i18n::tr("Auto (system language)");
-        let chosen = crate::i18n::Language::parse(&pref).filter(|_| !pref.is_empty());
-        let shown = chosen.map_or_else(|| format!("{auto} · {}", crate::i18n::Language::system().name()), |l| l.name().to_string());
-        egui::ComboBox::from_id_salt("options_language").width(200.0).selected_text(shown).show_ui(ui, |ui| {
-            if ui.selectable_label(chosen.is_none(), auto).clicked() {
-                set_option(app, "language", json!(""));
-            }
-            for l in crate::i18n::Language::for_picker() {
-                if ui.selectable_label(chosen == Some(l), l.name()).clicked() {
-                    set_option(app, "language", json!(l.code()));
-                }
-            }
-        });
-        ui.end_row();
-    });
-    option_hint(
-        ui,
-        "Makes the ribbon, its buttons, menus and panes larger or smaller, on top of your system's display scaling. Slide zoom is separate.",
-    );
-    option_hint(ui, "Changes the language of the ribbon, menus and panes. Your presentations are not changed.");
-    ui.add_space(16.0);
-    option_section(ui, "Personalize");
-    ui.horizontal(|ui| {
-        ui.label(crate::i18n::tr("User name"));
-        let id = ui.make_persistent_id("options_user_name");
-        if !ui.ctx().memory(|m| m.has_focus(id)) {
-            bs.user_name.clone_from(&app.session.prefs.author);
-        }
-        let resp = ui.add(egui::TextEdit::singleline(&mut bs.user_name).id(id).desired_width(260.0));
-        if resp.lost_focus() && bs.user_name.trim() != app.session.prefs.author && !bs.user_name.trim().is_empty() {
-            let name = bs.user_name.trim().to_string();
-            set_option(app, "author", json!(name));
-        }
-    });
-    option_hint(ui, "New comments are recorded under this name.");
-}
-
-fn options_proofing(app: &mut SlideApp, ui: &mut Ui) {
-    option_section(ui, "AutoCorrect options");
-    let (mut auto, mut quotes) = (app.session.prefs.autocorrect, app.session.prefs.smart_quotes);
-    if ui.checkbox(&mut auto, crate::i18n::tr("Correct text as you type (AutoCorrect)")).changed() {
-        set_option(app, "autocorrect", json!(auto));
-    }
-    if ui.checkbox(&mut quotes, crate::i18n::tr("Replace straight quotes with smart quotes")).changed() {
-        set_option(app, "smartQuotes", json!(quotes));
-    }
-}
-
-fn options_save(app: &mut SlideApp, ui: &mut Ui) {
-    option_section(ui, "Save presentations");
-    ui.horizontal(|ui| {
-        ui.label(crate::i18n::tr("Save AutoRecover information every"));
-        let mut m = app.session.prefs.recovery_minutes;
-        if ui.add(egui::DragValue::new(&mut m).range(0.5..=120.0).speed(0.5)).changed() {
-            set_option(app, "recoveryMinutes", json!(m));
-        }
-        ui.label(crate::i18n::tr("minutes"));
-    });
-    option_hint(ui, "Unsaved presentations are kept so they can be reopened after DeckCraft closes unexpectedly.");
-}
-
-fn options_advanced(app: &mut SlideApp, ui: &mut Ui) {
-    option_section(ui, "Editing options");
-    let p = app.session.prefs.clone();
-    let (mut snap, mut guides) = (p.snap_to_grid, p.smart_guides);
-    if ui.checkbox(&mut snap, crate::i18n::tr("Snap objects to grid")).changed() {
-        set_option(app, "snapToGrid", json!(snap));
-    }
-    if ui.checkbox(&mut guides, crate::i18n::tr("Show smart guides")).changed() {
-        set_option(app, "smartGuides", json!(guides));
-    }
-    egui::Grid::new("options_editing").num_columns(2).spacing(vec2(18.0, 10.0)).show(ui, |ui| {
-        ui.label(crate::i18n::tr("Grid spacing (pt)"));
-        let mut g = p.grid_spacing;
-        if ui.add(egui::DragValue::new(&mut g).range(1.0..=72.0).speed(0.5)).changed() {
-            set_option(app, "gridSpacing", json!(g));
-        }
-        ui.end_row();
-        ui.label(crate::i18n::tr("Duplicate and paste offset (pt)"));
-        let mut o = p.duplicate_offset;
-        if ui.add(egui::DragValue::new(&mut o).range(0.0..=72.0).speed(0.5)).changed() {
-            set_option(app, "duplicateOffset", json!(o));
-        }
-        ui.end_row();
-        ui.label(crate::i18n::tr("Maximum number of undos"));
-        let mut u = p.undo_limit;
-        if ui.add(egui::DragValue::new(&mut u).range(10..=5000)).changed() {
-            set_option(app, "undoLimit", json!(u));
-        }
-        ui.end_row();
-    });
-}
-
-fn options_agents(app: &mut SlideApp, ui: &mut Ui) {
-    option_section(ui, "Claude");
-    ui.label(crate::i18n::tr("Home › Claude opens a pane where Claude works on the open presentation with you. It needs Claude Code installed and signed in on this computer."));
-    if ui.button(crate::i18n::tr("Open the Claude pane")).clicked() {
-        let _ = app.run("view.pane", json!({"pane": "assistant"}));
-        app.close_backstage();
-    }
-    ui.add_space(16.0);
-    option_section(ui, "Scripts and other agents");
-    ui.label(crate::i18n::tr("Every command is available to scripts and AI agents: run `deckcraft-cli mcp` for an MCP server, or start the app with `--control <port>` for the JSON control channel."));
-}

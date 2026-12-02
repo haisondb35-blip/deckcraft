@@ -23,7 +23,11 @@ pub mod embed;
 mod memory;
 pub use memory::{Memory, Store};
 
-use crate::control::ControlRequest;
+#[cfg(not(target_arch = "wasm32"))]
+use craft::automation::control::ControlRequest;
+/// The web build has no control server: nothing arrives.
+#[cfg(target_arch = "wasm32")]
+pub enum ControlRequest {}
 
 /// Starts a control channel for the pane: given the token requests must carry, the port it
 /// listens on (127.0.0.1) and the requests it receives. The desktop app provides it.
