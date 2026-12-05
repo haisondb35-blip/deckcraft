@@ -1631,7 +1631,7 @@ pub fn pane(app: &mut crate::SlideApp, ui: &mut egui::Ui) {
                 a.api_open = true;
             }
         } else if sign_in
-            && ui.small_button(crate::i18n::tr("Sign in")).clicked()
+            && ui.small_button(crate::assistant_i18n::tr("Sign in")).clicked()
             && let Err(e) = a.sign_in()
         {
             a.messages.push(Msg { role: Role::Error, text: e });
@@ -1640,12 +1640,12 @@ pub fn pane(app: &mut crate::SlideApp, ui: &mut egui::Ui) {
             a.api_open = !a.api_open;
         }
         if matches!(a.login, Login::Missing)
-            && ui.small_button(crate::i18n::tr("Install")).on_hover_text(a.provider.install_hint()).clicked()
+            && ui.small_button(crate::assistant_i18n::tr("Install")).on_hover_text(a.provider.install_hint()).clicked()
             && let Err(e) = a.install()
         {
             a.messages.push(Msg { role: Role::Error, text: e });
         }
-        if ui.small_button("↻").on_hover_text(crate::i18n::tr("Check the sign-in again")).clicked() {
+        if ui.small_button("↻").on_hover_text(crate::assistant_i18n::tr("Check the sign-in again")).clicked() {
             a.check_login();
         }
     });
@@ -1655,13 +1655,13 @@ pub fn pane(app: &mut crate::SlideApp, ui: &mut egui::Ui) {
     ui.add_space(4.0);
     let input_h = 96.0;
     let name = a.provider.name();
-    let intro = crate::i18n::tr(
+    let intro = crate::assistant_i18n::tr(
         "Ask Claude to build or change slides, rewrite text, or check the presentation. Changes appear here as Claude makes them and can be undone.",
     );
     let intro = intro.replace("Claude", name);
-    let working = crate::i18n::tr("Claude is working…");
+    let working = crate::assistant_i18n::tr("Claude is working…");
     let working = working.replace("Claude", name);
-    let ask = crate::i18n::tr("Ask Claude…");
+    let ask = crate::assistant_i18n::tr("Ask Claude…");
     let ask = ask.replace("Claude", name);
     let list_h = (ui.available_height() - input_h).max(80.0);
     egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
@@ -1714,10 +1714,10 @@ pub fn pane(app: &mut crate::SlideApp, ui: &mut egui::Ui) {
     let mut send = enter;
     ui.horizontal(|ui| {
         if a.busy() {
-            if ui.button(crate::i18n::tr("Stop")).clicked() {
+            if ui.button(crate::assistant_i18n::tr("Stop")).clicked() {
                 a.stop();
             }
-        } else if ui.add_enabled(!a.input.trim().is_empty(), egui::Button::new(crate::i18n::tr("Send"))).clicked() {
+        } else if ui.add_enabled(!a.input.trim().is_empty(), egui::Button::new(crate::assistant_i18n::tr("Send"))).clicked() {
             send = true;
         }
         if a.can_save_with_file() {
@@ -1727,7 +1727,7 @@ pub fn pane(app: &mut crate::SlideApp, ui: &mut egui::Ui) {
                 a.set_save_with_file(on);
             }
         }
-        if ui.add_enabled(!a.messages.is_empty(), egui::Button::new(crate::i18n::tr("New chat"))).clicked() {
+        if ui.add_enabled(!a.messages.is_empty(), egui::Button::new(crate::assistant_i18n::tr("New chat"))).clicked() {
             a.new_chat();
         }
     });

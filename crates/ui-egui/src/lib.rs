@@ -5,6 +5,15 @@
 #![forbid(unsafe_code)]
 
 pub mod assistant;
+pub mod assistant_i18n;
+/// Interface text in the current language: `tl!("Insert")`. See [`i18n`].
+#[macro_export]
+macro_rules! tl {
+    ($s:expr) => {
+        $crate::i18n::t($s)
+    };
+}
+
 /// DeckCraft's identity for the update prompt and installed application menu.
 #[cfg(not(target_arch = "wasm32"))]
 pub const UPDATE_APP: craft::update::app::App = craft::update::app::App {
