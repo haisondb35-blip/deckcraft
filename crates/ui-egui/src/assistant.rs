@@ -1800,7 +1800,11 @@ mod tests {
     /// come back into the pane.
     #[test]
     fn a_question_comes_back_as_a_reply_with_its_steps() {
-        let mut app = crate::SlideApp::new(deckcraft_engine::Session::new(), crate::Services::default());
+        // The pane alone, as the window holds it.
+        struct Window {
+            assistant: Assistant,
+        }
+        let mut app = Window { assistant: Assistant::default() };
         let (_ctl_tx, ctl_rx) = channel();
         let ctl_rx = Mutex::new(Some(ctl_rx));
         let tokens = Arc::new(Mutex::new(Vec::new()));
