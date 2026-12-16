@@ -38,6 +38,8 @@ impl SlideApp {
         // Open from the start and listed for the other Craft apps (once).
         self.assistant.share(ctx);
         // The Claude pane's own channel, from the assistant it started.
+        // (the web build has no control server: its `ControlRequest` is an empty stand-in.)
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(rx) = self.assistant.control_rx.take() {
             self.assistant_control = Some(ControlChannel::new(rx));
         }
