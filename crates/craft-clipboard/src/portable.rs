@@ -80,6 +80,10 @@ pub fn holds_own(_name: &str) -> bool {
     false
 }
 
+pub fn add_own(_name: &str, _data: &[u8]) -> Result<(), String> {
+    Err("this platform's clipboard keeps no app formats".into())
+}
+
 /// Text only: asking for a bitmap here costs as much as reading it.
 pub fn holds() -> Holds {
     Holds { text: text().is_some_and(|t| !t.is_empty()), ..Holds::default() }

@@ -189,6 +189,13 @@ pub fn holds_own(name: &str) -> bool {
     sys::holds_own(name)
 }
 
+/// Adds an app's own format beside what the clipboard holds, keeping the rest of the copy
+/// (another library wrote the standard formats). Only Windows has room for it; elsewhere it
+/// reports that nothing was added.
+pub fn add_own(name: &str, data: &[u8]) -> Result<(), String> {
+    sys::add_own(name, data)
+}
+
 /// What the clipboard holds.
 pub fn holds() -> Holds {
     sys::holds()

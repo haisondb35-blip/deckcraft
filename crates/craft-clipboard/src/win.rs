@@ -158,6 +158,12 @@ pub fn holds_own(name: &str) -> bool {
     id(name).is_some_and(raw::is_format_avail)
 }
 
+pub fn add_own(name: &str, data: &[u8]) -> Result<(), String> {
+    let format = id(name).ok_or_else(|| format!("couldn't register the clipboard format {name}"))?;
+    let _open = clipboard_win::Clipboard::new_attempts(10).map_err(err)?;
+    raw::set_without_clear(format, data).map_err(err)
+}
+
 pub fn holds() -> Holds {
     let named = |n: &str| id(n).is_some_and(raw::is_format_avail);
     Holds {

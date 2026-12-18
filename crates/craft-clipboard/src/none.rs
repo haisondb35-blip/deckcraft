@@ -45,6 +45,10 @@ pub fn holds_own(_name: &str) -> bool {
     false
 }
 
+pub fn add_own(_name: &str, _data: &[u8]) -> Result<(), String> {
+    Err("this platform's clipboard keeps no app formats".into())
+}
+
 pub fn holds() -> Holds {
     Holds::default()
 }
