@@ -24,6 +24,7 @@ mod build_channel;
 mod build_flavor;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod display;
+mod html_safe_clipboard;
 #[cfg(any(target_os = "macos", test))]
 mod install_location;
 mod launch_profile;
@@ -444,7 +445,7 @@ fn main() -> eframe::Result {
                 .system(SystemReader::start(move || appearance_wake.wake()))
                 .app_id(spec.app_id)
                 .frame(decision)
-                .clipboard(Clipboard::new(SystemClipboard::new().decoder(decode_png)));
+                .clipboard(Clipboard::new(html_safe_clipboard::HtmlSafe(SystemClipboard::new().decoder(decode_png))));
             let settings = if std::env::var_os("DECKCRAFT_NO_PREFS").is_some() {
                 Location::Memory
             } else {
