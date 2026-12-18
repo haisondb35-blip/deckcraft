@@ -31,8 +31,10 @@ pub trait OwnFormats: Send {
 }
 
 /// The operating system's clipboard, through `craft-clipboard`.
+#[cfg(windows)]
 pub struct SystemOwn;
 
+#[cfg(windows)]
 impl OwnFormats for SystemOwn {
     fn add(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
         craft_clipboard::add_own(name, data)
@@ -46,12 +48,13 @@ impl OwnFormats for SystemOwn {
 }
 
 /// `inner` with DeckCraft's own formats kept and HTML reads that can't fail a paste.
-pub struct DeckClipboard<B, O = SystemOwn> {
+pub struct DeckClipboard<B, O> {
     pub inner: B,
     pub own: O,
 }
 
-impl<B> DeckClipboard<B> {
+#[cfg(windows)]
+impl<B> DeckClipboard<B, SystemOwn> {
     pub fn new(inner: B) -> Self {
         Self { inner, own: SystemOwn }
     }

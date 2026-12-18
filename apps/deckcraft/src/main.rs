@@ -31,6 +31,8 @@ mod nightly_session;
 mod platform_dir;
 mod process_identity;
 mod profile_root;
+// Only Windows needs it: elsewhere `SystemClipboard` is used as it is.
+#[cfg(any(windows, test))]
 mod system_clipboard;
 
 use std::sync::{Arc, OnceLock};
@@ -440,12 +442,15 @@ fn main() -> eframe::Result {
             // PLAN: plan error: SystemWindows is craft::window::system::SystemWindows, supplied by AppSpec, not craft::ui::runtime::SystemWindows.
             let window_system = spec.window_system;
             let appearance_wake = wake.clone();
+            let clip = SystemClipboard::new().decoder(decode_png);
+            #[cfg(windows)]
+            let clip = system_clipboard::DeckClipboard::new(clip);
             let install = InstallSpec::new(spec.shell_info, window_system)
                 .placement(spec.placement)
                 .system(SystemReader::start(move || appearance_wake.wake()))
                 .app_id(spec.app_id)
                 .frame(decision)
-                .clipboard(Clipboard::new(system_clipboard::DeckClipboard::new(SystemClipboard::new().decoder(decode_png))));
+                .clipboard(Clipboard::new(clip));
             let settings = if std::env::var_os("DECKCRAFT_NO_PREFS").is_some() {
                 Location::Memory
             } else {
