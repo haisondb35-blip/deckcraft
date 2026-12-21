@@ -126,7 +126,9 @@ impl PaneContent<Pane> for Content<'_, '_> {
         spec.closable = matches!(pane, Pane::Task(_));
         spec.title_bar = spec.closable;
         spec.menu = false;
-        spec.collection_body = matches!(pane, Pane::Thumbs | Pane::Outline);
+        // The assistant's conversation scrolls by itself above its input box, so the pane adds no
+        // scroll of its own (that pushed the box below the pane's bottom edge).
+        spec.collection_body = matches!(pane, Pane::Thumbs | Pane::Outline) || matches!(pane, Pane::Task(id) if id == "assistant");
         if matches!(pane, Pane::Task(_)) {
             spec.edges = PaneEdges::SIDES;
         }
