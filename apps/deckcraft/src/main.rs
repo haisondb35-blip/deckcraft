@@ -34,6 +34,7 @@ mod profile_root;
 // Only Windows needs it: elsewhere `SystemClipboard` is used as it is.
 #[cfg(any(windows, test))]
 mod system_clipboard;
+mod start_failure;
 
 use std::sync::{Arc, OnceLock};
 
@@ -543,6 +544,10 @@ fn main() -> eframe::Result {
     );
     // The exit hook normally finished it already; this covers a start that never created a window.
     nightly_session::finish_once(&session, notice_shown.load(std::sync::atomic::Ordering::Relaxed));
+    // Say why instead of exiting silently (`start_failure`).
+    if let Err(e) = &result {
+        start_failure::report(e);
+    }
     result
 }
 
