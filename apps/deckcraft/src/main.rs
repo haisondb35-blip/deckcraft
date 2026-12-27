@@ -32,9 +32,9 @@ mod platform_dir;
 mod process_identity;
 mod profile_root;
 // Only Windows needs it: elsewhere `SystemClipboard` is used as it is.
+mod start_failure;
 #[cfg(any(windows, test))]
 mod system_clipboard;
-mod start_failure;
 
 use std::sync::{Arc, OnceLock};
 
