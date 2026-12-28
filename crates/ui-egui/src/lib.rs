@@ -295,6 +295,8 @@ pub struct SlideApp {
 #[cfg(test)]
 mod animpane_tests;
 #[cfg(test)]
+mod assistant_input_keys_tests;
+#[cfg(test)]
 mod browsetheme_tests;
 #[cfg(test)]
 mod collection_scroll_tests;
