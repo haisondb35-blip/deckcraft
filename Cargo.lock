@@ -2455,7 +2455,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "deckcraft"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "chrono",
  "clipboard-win",
@@ -2481,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-anim"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "deckcraft-geom",
  "deckcraft-model",
@@ -2490,7 +2490,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-cli"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft",
  "deckcraft-engine",
@@ -2501,14 +2501,14 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-color"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft-drawingml",
 ]
 
 [[package]]
 name = "deckcraft-engine"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "chrono",
  "craft-metafile",
@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-fonts"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft",
  "epaint_default_fonts",
@@ -2552,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-format"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft-deckcraft-format",
  "craft-rtf",
@@ -2563,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-geom"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft-drawingml",
  "kurbo",
@@ -2572,7 +2572,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-mcp"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft",
  "craft-mcp-server",
@@ -2584,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-media"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft-audio",
  "craft-media",
@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-model"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft-drawingml",
  "deckcraft-color",
@@ -2610,7 +2610,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-pdf"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft-pdf",
  "deckcraft-fonts",
@@ -2628,7 +2628,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-ppt"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "deckcraft-color",
  "deckcraft-engine",
@@ -2643,7 +2643,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-pptx"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft-audio",
  "craft-cfb",
@@ -2664,7 +2664,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-render"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft-metafile",
  "deckcraft-anim",
@@ -2683,7 +2683,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-text"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "chrono",
  "craft",
@@ -2699,7 +2699,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-ui-egui"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "chrono",
  "craft",
@@ -2733,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "deckcraft-web"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft",
  "deckcraft-engine",
@@ -9715,7 +9715,7 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "0.20.35"
+version = "0.20.36"
 dependencies = [
  "craft-design-lint",
  "serde_json",
