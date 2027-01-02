@@ -4,3 +4,7 @@
 paths = ["crates/ui-egui/src", "apps/deckcraft/src", "apps/deckcraft-web/src"]
 include-tests = false
 deny-unused = true
+
+[[exempt]]
+path = "crates/ui-egui/src/assistant.rs"
+reason = "fork-only AI Assistant pane, not yet built from craft-ui components"

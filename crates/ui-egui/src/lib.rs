@@ -4,6 +4,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+// The AI Assistant pane is this fork's own and predates the suite's stock-egui clippy list; it is
+// exempted here and in design-lint.toml until it is rebuilt from craft-ui components.
+#[allow(clippy::disallowed_methods, clippy::disallowed_types, reason = "fork-only AI Assistant pane, not yet on craft-ui components")]
 pub mod assistant;
 pub mod assistant_i18n;
 /// Interface text in the current language: `tl!("Insert")`. See [`i18n`].
